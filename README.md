@@ -1,35 +1,79 @@
-# Gate One
+<div align="center">
 
-Gate One is the workshop for my VODKA / LARD work: build and profiling scripts, performance patches, and the research for a shared-PC co-op mod.
+<img src="assets/banner.svg" alt="Gate One" width="100%"/>
 
-It holds only my own files. The upstream projects it builds on are cloned next to it and are gitignored:
+<br/>
 
-| Upstream | Where it lives locally |
-|---|---|
-| [skuza-oss/vodka](https://github.com/skuza-oss/vodka) | `vodka/`, `vodka-0.x.x/`, `vodka-sweep-src/` |
+˚ ༘ ♡ ⋆｡˚ &nbsp; **my lil workshop for VODKA / LARD** &nbsp; ˚｡⋆ ♡ ༘ ˚
+
+scripts, patches & co-op mod research, all in one pretty place (◕‿◕✿)
+
+<br/>
+
+![license](https://img.shields.io/badge/license-GPL--3.0-ff8cc6?style=for-the-badge&labelColor=ffe3f1)
+![made with](https://img.shields.io/badge/made_with-PowerShell_%26_Rust-c995f2?style=for-the-badge&labelColor=f3e8ff)
+![status](https://img.shields.io/badge/status-in_progress-ffb3d9?style=for-the-badge&labelColor=ffe3f1)
+
+</div>
+
+<br/>
+
+## ✿ ˚ ‧ about ‧ ˚ ✿
+
+Gate One is where I keep my own VODKA / LARD work: build and profiling scripts, performance and controller patches, and the research for a shared-PC co-op mod ₍ᐢ. .ᐢ₎
+
+It holds **only my files** ♡ the upstream projects it builds on are cloned right next to it and are gitignored:
+
+| ⊹ upstream ⊹ | ⊹ where it lives locally ⊹ |
+|:---:|:---:|
+| [skuza-oss/vodka](https://github.com/skuza-oss/vodka) | `vodka/` · `vodka-0.x.x/` · `vodka-sweep-src/` |
 | [larpcity/larp](https://github.com/larpcity/larp) | `larpcity/` |
 
-## What's here
+<br/>
 
-| Path | What it is |
+## ❀ ⋆ what's inside ⋆ ❀
+
+| ✧ path | ✧ what it is |
 |---|---|
-| `build-exp.ps1` | Builds a branch into the separate experiment install (`vodka-exp`), leaving the main install alone |
-| `run-cardtimes.ps1` | Starts the game with VODKA's GPU timing on and logs where the card's time goes |
-| `profile-nsys.ps1`, `nsys-probe*.ps1` | Nsight Systems capture helpers |
-| `*.diff` | Patches against upstream VODKA (fence waits, heap-feed shards) |
+| `build-exp.ps1` | builds a branch into the separate experiment install (`vodka-exp`), leaving the main install alone |
+| `run-cardtimes.ps1` | starts the game with VODKA's GPU timing on and logs where the card's time goes |
+| `profile-nsys.ps1` · `nsys-probe*.ps1` | Nsight Systems capture helpers |
+| `*.diff` | patches against upstream VODKA (fence waits, heap-feed shards) |
 | `000*.patch` | `git am` patches: native ultrawide output, DualSense rumble / adaptive triggers / light bar |
-| `HANDOFF-angel-port.md` | Notes for picking up the angel-port work |
-| `coop/` | Co-op mod research: hook findings (`M1-findings.md`) and the `xref` RE helper (Rust) |
-| `profiles/` | Profiling results. Raw logs and `.nsys-rep` captures stay local |
+| `HANDOFF-angel-port.md` | notes for picking up the angel-port work |
+| `coop/` | co-op mod research: hook findings (`M1-findings.md`) and the `xref` RE helper (Rust) |
+| `profiles/` | profiling results; raw logs and `.nsys-rep` captures stay local |
 
-## Co-op mod
+<br/>
 
-The goal is two players in one game instance: one on pad 1, one on pad 2, with alternate-frame split-screen (even frames render camera A, odd frames camera B, and each frame fills its half of the screen). See [`coop/M1-findings.md`](coop/M1-findings.md).
+## ♡ ୨୧ co-op mod ୨୧ ♡
 
-## Setup
+> two players, one game, one couch (˶ᵔ ᵕ ᵔ˶)
 
-The scripts expect this repo at `G:\Games\Vodka-lard` with the upstream clones beside it. Run them from a normal PowerShell. None need admin.
+The goal is two players in one game instance: one on pad 1, one on pad 2, with **alternate-frame split-screen** ✦ even frames render camera A, odd frames render camera B, and each frame fills its own half of the screen.
 
-## License
+✧ read the findings so far → [`coop/M1-findings.md`](coop/M1-findings.md)
+
+<br/>
+
+## ⋆ ˚｡ setup ｡˚ ⋆
+
+┊ the scripts expect this repo at `G:\Games\Vodka-lard` with the upstream clones beside it<br/>
+┊ run them from a normal PowerShell<br/>
+┊ none of them need admin ( ˘ ³˘)♡
+
+<br/>
+
+## ✦ license ✦
 
 The patches in this repo modify GPL-3.0 code (VODKA, LARP) and are covered by GPL-3.0 when distributed.
+
+<br/>
+
+<div align="center">
+
+‧₊˚ ✧ ┈┈┈┈┈┈┈ ♡ ┈┈┈┈┈┈┈ ✧ ˚₊‧
+
+made with love & way too many frame captures (｡•̀ᴗ-)✧
+
+</div>
