@@ -20,9 +20,9 @@ scripts, patches & co-op mod research, all in one pretty place (◕‿◕✿)
 <br/>
 
 > [!CAUTION]
-> **✧ disclaimer: this whole repo is vibe-coded ✧**
+> **✧ disclaimer: this whole repo is vibe-coded (even this read-me) ✧**
 >
-> Almost everything here was written together with an AI (even this read-me), then tried until it seemed to work (￣▽￣;)
+> Almost everything here was written together with an AI, then tried until it seemed to work (￣▽￣;)
 > Nobody has properly reviewed or audited it. It may be wrong, fragile, or break your install.
 > Read anything before you run it, and back up your game and saves first ♡
 
