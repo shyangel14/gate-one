@@ -5,14 +5,14 @@ plus where the graphics card's time went: per queue, the heaviest kinds of
 work, and the gaps where the card had nothing to run or stood waiting.
 
 No admin needed. Run from a normal PowerShell, with the game closed:
-    G:\Games\Vodka-lard\run-cardtimes.ps1
-    G:\Games\Vodka-lard\run-cardtimes.ps1 -Set LARP_CORES=free -Tag cores-free   (any test switches; the tag names the log)
-    G:\Games\Vodka-lard\run-cardtimes.ps1 -Exp   (the experiment build in G:\Games\Vodka-lard\vodka-exp)
-    G:\Games\Vodka-lard\run-cardtimes.ps1 -Dir G:\Games\Vodka-lard\vodka-sweep   (any other test install)
-    G:\Games\Vodka-lard\run-cardtimes.ps1 -CoalesceSends   (test: LARP_COALESCE_SENDS=1, helper lists ride in the submission's own ExecuteCommandLists)
+    G:\Games\Gate-One\run-cardtimes.ps1
+    G:\Games\Gate-One\run-cardtimes.ps1 -Set LARP_CORES=free -Tag cores-free   (any test switches; the tag names the log)
+    G:\Games\Gate-One\run-cardtimes.ps1 -Exp   (the experiment build in G:\Games\Gate-One\vodka-exp)
+    G:\Games\Gate-One\run-cardtimes.ps1 -Dir G:\Games\Gate-One\vodka-sweep   (any other test install)
+    G:\Games\Gate-One\run-cardtimes.ps1 -CoalesceSends   (test: LARP_COALESCE_SENDS=1, helper lists ride in the submission's own ExecuteCommandLists)
 
 In the game: drive through the busy part of Vice City for about a minute,
-then close the game with Alt+F4 (it has no quit option). The log lands in G:\Games\Vodka-lard\profiles.
+then close the game with Alt+F4 (it has no quit option). The log lands in G:\Games\Gate-One\profiles.
 Note: the timing itself costs a little speed (a timestamp at every change of
 shader), so fps can read a bit lower than in normal play.
 #>
@@ -22,8 +22,8 @@ $ErrorActionPreference = 'Stop'
 if (Get-Process angel-port, vodka -ErrorAction SilentlyContinue) { throw 'Close the game first.' }
 
 $config = Get-Content (@("$env:APPDATA\app.angelport.launcher\launcher-config.json", "$env:APPDATA\app.skuza.vodka\launcher-config.json") | Where-Object { Test-Path $_ } | Select-Object -First 1) -Raw | ConvertFrom-Json
-# -Dir <folder>: any test install (e.g. G:\Games\Vodka-lard\vodka-sweep); -Exp is short for vodka-exp.
-if ($Exp -and -not $Dir) { $Dir = 'G:\Games\Vodka-lard\vodka-exp' }
+# -Dir <folder>: any test install (e.g. G:\Games\Gate-One\vodka-sweep); -Exp is short for vodka-exp.
+if ($Exp -and -not $Dir) { $Dir = 'G:\Games\Gate-One\vodka-exp' }
 $exe = if ($Dir) {
     # The exe has gone by both names; take the newest one (build-exp.ps1 writes angel-port.exe).
     @((Join-Path $Dir 'vodka.exe'), (Join-Path $Dir 'angel-port.exe')) | Where-Object { Test-Path $_ } |
@@ -65,7 +65,7 @@ foreach ($kv in $Set) { $k, $v = $kv -split '=', 2; Set-Item -Path "env:$k" -Val
 $gameArgs = @('run', (Join-Path $game 'game_scarlett_master.exe'), '--execute', '--console', $config.launch.console, '--')
 if ($config.launch.skipIntro) { $gameArgs += '-skipToIIS' }
 
-$out = 'G:\Games\Vodka-lard\profiles'
+$out = 'G:\Games\Gate-One\profiles'
 New-Item -ItemType Directory -Force $out | Out-Null
 $name = Join-Path $out ("cardtimes-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + $(if ($CoalesceSends) { '-coalesce' } else { '' }) + $(if ($Exp) { '-exp' } else { '' }) + $(if ($Tag) { "-$Tag" } else { '' }))
 

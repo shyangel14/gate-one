@@ -101,6 +101,49 @@ What this proves:
 3. Experiment: an F10/hotkey that calls the wrapper `0x1456faca0` with the other protagonist's ped, once. Does it swap instantly? Does the camera follow? Does anything break?
 4. If (3) is stable, try swapping on alternate frames for a few seconds, to measure the cost and find what flickers or breaks.
 
+## F11 direct-swap experiment (2026-12-11, `cardtimes-20261211-062214-exp-coopswap.log`)
+
+- One normal swap, then F11. The wrapper call **worked**: the setter ran (`ours=true`) and `LOCAL_PLAYER` became the other protagonist.
+- **About 15 ms later the game crashed** with an access violation **on a different thread** (`0x7850`, not the input thread). It faulted at RVA `0x4f38b26`, at the start of `0x144f38b20`: `mov eax,[rcx+4]` with `rcx = 0x100277592320`, a garbage or stale container pointer.
+- Stack candidates: `0x1400b06f0` → `0x144f38a80` → … `0x144f38b20`. A handle→object lookup `0x145098060` and `0x140c8e050` → `0x140c8e0f0` → `0x140c95b70` are also on the stack. None of these is identified yet.
+- Pointer and handle ids changed this run: the peds were `…886c0`/`…885c0` and the model_info pointers were different (`…604e0`, `…60780`). **So model_info pointers are not stable across runs either.**
+- Reading: calling the wrapper from the input-update entry swaps the player at a point in the frame where worker threads are still using player-related data. The game's own swap happens later, at a safe point, after its transition. This is most likely a race or skipped preparation, not a bad hook.
+- The game's own crash handler then tried to **upload the minidump (about 70 MB) to its developer's crash server** (`submit.backtrace.io`). Whether the upload went through is unknown.
+
+### Next approach
+Don't call the wrapper from an arbitrary point. Instead:
+1. Disassemble the only caller of the wrapper, `0x141eba830` (`+0x2f0`). It clears a flag at `[rdi+0xb1]` and takes the wrapper's flags from `[rax+0x2b]`, so it's the game's swap state machine.
+2. Either queue a swap through that state machine (safe, but with the game's transition), or find where in the frame it runs and do our swap at that same point.
+
+## F11 swap at the game's swap point: WORKS (2026-12-11, `cardtimes-20261211-110822-exp-coopswap3.log`)
+
+- **First try (`coopswap2`):** F11 was queued but never ran. The swap step `0x1421d0450` is task `0x45192525`, registered in `0x1421c7200`. It has a run condition, `0x1421d0460`, which is true only while `[0x14a94b7a8] != 0` and `[ctx+0x10] != 0`, so the step runs only while the game has a swap request pending.
+- **Fix:** hook the condition's getter call at `0x21d046e`. When F11 is queued and `[ctx+0x10] == 0`, write the sentinel `0xffffffff` there. At the swap point (`0x21d0454`, before `0x1459aca70`), take the sentinel back out and call `0x14284a940(ctx, target, 0, 1, 1)` (flags `0x6`, copied from the normal swap), then `0x14284ab90(ctx, 1)`.
+- **Result:** 8+ F11 swaps back and forth. Each returned `ok=true` with `LOCAL_PLAYER` switched. The user confirmed it in-game. No crash.
+- **Peds this run:** A `0x2626886c0` (handle `0x460001`) and B `0x2626897c0` (handle `0x460012`). The handle of the second protagonist differs from earlier runs (`0x460010`).
+- **Still to check:** whether camera, HUD and audio all followed. The user reported "it worked"; ask for details when doing the next step.
+
+## Stable protagonist id (2026-12-11, from the model-info dumps of 3 runs)
+
+- These model-info fields take the same two values in every run (as `u32`): `+0x110` = `0x257e5bac` / `0x2fe5af54`. That value repeats at `+0x114`, `+0x118` and `+0x1fc`, which suggests a model name hash. `+0x10c` = `0xcca11517` / `0x36b9c7ed` pairs with it. Many more fields are stable too (bounds floats at `+0x20..0x4c`, etc.).
+- **Confirmed in-game** (`cardtimes-20261211-112659-exp-coopid.log`; the user loaded as Jason): **Jason = `0x257e5bac`/`0xcca11517`**, **Lucia = `0x2fe5af54`/`0x36b9c7ed`**.
+- **Ped array:** peds are `0x100` bytes apart, indexed by `handle & 0xffff` (handles `0x460000/01/10/12` map to `…885c0/886c0/895c0/897c0`). F11 searches this array for the other protagonist. **Works:** with no normal swap first, Lucia was found after 17 slots and 3 F11 swaps switched, no crash.
+
+## Next (after the working swap)
+
+1. Stable Lucia/Jason id, so F11 needs no normal swap first and pad 2 always maps to the same character.
+2. Pad-2 control: drive the inactive protagonist from the second pad (AI tasks or input per ped).
+3. Per-frame alternation toward split-screen (cost per swap; camera `+0x178` path `0x140be6310`).
+4. **Streaming around both players.** The user saw this in-game: when the protagonists were far apart, an F11 swap showed low-res world and character plus a short hitch, so the game streams only around the current player/camera. Co-op needs both areas loaded at once. Find the streaming focus (the position the streamer reads) and add a second one, then watch memory/VRAM.
+5. User setting: **vertical vs horizontal split-screen** (requested 2026-12-11), as an env/config option on the compositor.
+
+## Split-screen groundwork (2026-12-11)
+
+- **VODKA present path:** `HostGpu::present` (`crates/larp-gpu/src/host.rs`, ~line 13894) copies the title's scene texture into the swap-chain back buffer (`CopyResource`, ~line 14050), then blends the title's other planes over it. The HUD/UI arrives as a separate plane. Frame generation (`dlssfg::present`) takes a different route and has to be off while splitting.
+- **Compositor idea:** keep one window-sized texture. Each presented frame, copy the **middle half** of the scene into one half of it (alternating), then copy that texture to the back buffer. Cropping keeps the aspect ratio correct (it just narrows the FOV), and the crop axis is the user's vertical/horizontal setting.
+- **`0x140be6310` is not the camera:** it computes a target position (vehicle offset from `+0x928`, `+0x178` target ped, else `LOCAL_PLAYER`). Its only caller is `0x140be5bc0`. It's a weak camera lead.
+- **First feasibility probe:** swap the player every frame with the working swap (the camera already follows a swap) and alternate the halves in the compositor. That measures the swap cost per frame and shows whether the camera cuts cleanly, before any deeper camera RE.
+
 ## Earlier next-steps (static phase)
 
 1. Runtime check: hook `0x1456fad00` and log every call (ped pointer, model, caller) while switching between Jason and Lucia in-game. That confirms it's the switch path.

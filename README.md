@@ -75,7 +75,7 @@ The goal is two players in one game instance: one on pad 1, one on pad 2, with *
 
 ## ⋆ ˚｡ setup ｡˚ ⋆
 
-┊ the scripts expect this repo at `G:\Games\Vodka-lard` with the upstream clones beside it<br/>
+┊ the scripts expect this repo at `G:\Games\Gate-One` with the upstream clones beside it<br/>
 ┊ run them from a normal PowerShell<br/>
 ┊ none of them need admin ( ˘ ³˘)♡<br/>
 ┊ they're vibe-coded, so read them first and run them at your own risk

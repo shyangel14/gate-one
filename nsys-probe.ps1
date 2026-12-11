@@ -2,12 +2,12 @@
 Tries Nsight Systems options against a harmless command (ping), to find which
 one crashes under admin. Each test is stopped after 30 seconds if it hangs.
 Run from an Administrator PowerShell:
-    G:\Games\Vodka-lard\nsys-probe.ps1
-Results go to G:\Games\Vodka-lard\profiles\probe-results.txt
+    G:\Games\Gate-One\nsys-probe.ps1
+Results go to G:\Games\Gate-One\profiles\probe-results.txt
 #>
 $ErrorActionPreference = 'Continue'
 $n = 'C:\Program Files\NVIDIA Corporation\Nsight Systems 2026.6.1\target-windows-x64\nsys.exe'
-$o = 'G:\Games\Vodka-lard\profiles\probe2'
+$o = 'G:\Games\Gate-One\profiles\probe2'
 New-Item -ItemType Directory -Force $o | Out-Null
 $off = @('--sample', 'none', '--cpuctxsw', 'none')
 $cpu = @('--sample', 'process-tree', '--cpuctxsw', 'process-tree')
@@ -35,6 +35,6 @@ $results = foreach ($k in $variants.Keys) {
     $err = ((Get-Content "$o\$k.err" -ErrorAction SilentlyContinue) -join ' | ')
     '{0,-12} exit {1,4}  report: {2,-5}  {3}' -f $k, $code, (Test-Path "$o\$k.nsys-rep"), $err
 }
-$results | Set-Content 'G:\Games\Vodka-lard\profiles\probe-results.txt'
+$results | Set-Content 'G:\Games\Gate-One\profiles\probe-results.txt'
 $results
 Write-Host 'Done. Tell Claude the probe finished.'

@@ -5,11 +5,11 @@ launcher starts it, and records a profile you start and stop with F12.
 
 Run from an Administrator PowerShell (Nsight needs it for CPU sampling and
 GPU activity):
-    G:\Games\Vodka-lard\profile-nsys.ps1
+    G:\Games\Gate-One\profile-nsys.ps1
 
 In the game: drive to the busy part of Vice City, press F12 to start
 recording, keep driving about 10 seconds, press F12 again to stop. Then quit
-the game normally. The report lands in G:\Games\Vodka-lard\profiles.
+the game normally. The report lands in G:\Games\Gate-One\profiles.
 #>
 [CmdletBinding()]
 param(
@@ -55,7 +55,7 @@ $env:LARP_PERF_OVERLAY = if ($config.launch.perfOverlay) { '1' } else { '0' }
 $gameArgs = @('run', (Join-Path $game 'game_scarlett_master.exe'), '--execute', '--console', $config.launch.console, '--')
 if ($config.launch.skipIntro) { $gameArgs += '-skipToIIS' }
 
-$out = 'G:\Games\Vodka-lard\profiles'
+$out = 'G:\Games\Gate-One\profiles'
 New-Item -ItemType Directory -Force $out | Out-Null
 $name = Join-Path $out ("vice-city-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $log = "$name.log"

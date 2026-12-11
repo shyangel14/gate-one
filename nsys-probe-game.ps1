@@ -3,13 +3,13 @@ Probe 3: starts the real game under Nsight Systems with one option set at a
 time, waits 45 seconds, then closes nsys and the game. Finds which option makes
 nsys crash (std::bad_function_call) with vodka.exe.
 Run from an Administrator PowerShell, with the game NOT running:
-    G:\Games\Vodka-lard\nsys-probe-game.ps1
+    G:\Games\Gate-One\nsys-probe-game.ps1
 The game window opens and closes 6 times (about 5 minutes). Don't touch it.
-Results go to G:\Games\Vodka-lard\profiles\probe-game-results.txt
+Results go to G:\Games\Gate-One\profiles\probe-game-results.txt
 #>
 $ErrorActionPreference = 'Continue'
 $n = 'C:\Program Files\NVIDIA Corporation\Nsight Systems 2026.6.1\target-windows-x64\nsys.exe'
-$o = 'G:\Games\Vodka-lard\profiles\probe3'
+$o = 'G:\Games\Gate-One\profiles\probe3'
 New-Item -ItemType Directory -Force $o | Out-Null
 
 if (Get-Process angel-port, vodka -ErrorAction SilentlyContinue) { Write-Host 'Close the game first.'; return }
@@ -76,6 +76,6 @@ $results = foreach ($k in $variants.Keys) {
     $err = ((Get-Content "$o\$k.err" -ErrorAction SilentlyContinue) -join ' | ')
     '{0,-12} {1,-28} exit {2,3}  game started: {3,-5}  {4}' -f $k, $state, $code, $sawGame, $err
 }
-$results | Set-Content 'G:\Games\Vodka-lard\profiles\probe-game-results.txt'
+$results | Set-Content 'G:\Games\Gate-One\profiles\probe-game-results.txt'
 $results
 Write-Host 'Done. Tell Claude the game probe finished.'

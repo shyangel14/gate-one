@@ -1,6 +1,6 @@
 # Handoff: angel-port rename + simple launcher (ready to build, not built)
 
-Repo: `G:\Games\Vodka-lard\vodka` · branch `pipelining` · **nothing committed**.
+Repo: `G:\Games\Gate-One\vodka` · branch `pipelining` · **nothing committed**.
 The user asked to wait before building. Build only when they say so.
 
 ## What was done (another session, all uncommitted)
@@ -17,7 +17,7 @@ The user asked to wait before building. Build only when they say so.
    - The Fluxer/Ko-fi rail buttons and their links were removed. The README now credits "based on VODKA by skuza and larp" (GPL), and the CHANGELOG has an "Unreleased — angel-port" entry.
    - **Kept on purpose:** the updater (`updater.rs`) still pulls **VODKA** releases (user's choice); its UI says "Replaces angel-port … with VODKA". `LARP_*` env vars, `larp-*` crates, localStorage keys, README benchmark tables (measured on VODKA builds), old changelog entries, `scripts/publish-mirror.ps1`, and folder names (`Vodka-lard`, `vodka`, `vodka-exp`) are unchanged.
 3. **New default theme "Angel"** (navy / white / pink accent `#ff8cc6` / blue `#8ec5ff`). It replaces the earlier "Frost". It's stored as backend preset `obsidian` + explicit colors (like "Ink"), so `LARP_OVERLAY_THEME` carries the colors to the in-game F9/F10 overlay without a new overlay preset. Defined in `palette.ts`, `theme.css`, and `config.rs` (`ANGEL`, the default for fresh installs).
-4. The user's own scripts outside the repo (`G:\Games\Vodka-lard\build-exp.ps1`, `run-cardtimes.ps1`, `profile-nsys.ps1`, `nsys-probe-game.ps1`) now use `angel-port.exe` and the process name `angel-port, vodka`. They read the config from `app.angelport.launcher`, falling back to `app.skuza.vodka`.
+4. The user's own scripts outside the repo (`G:\Games\Gate-One\build-exp.ps1`, `run-cardtimes.ps1`, `profile-nsys.ps1`, `nsys-probe-game.ps1`) now use `angel-port.exe` and the process name `angel-port, vodka`. They read the config from `app.angelport.launcher`, falling back to `app.skuza.vodka`.
 
 ## Verified
 
@@ -35,9 +35,9 @@ A build from this tree **includes them**. Ask the user whether they should be in
 ## How to build (when the user says go)
 
 1. Launcher first, so the packager can pick it up:
-   `cd G:\Games\Vodka-lard\vodka\launcher` → `pnpm install` → `pnpm tauri build`
+   `cd G:\Games\Gate-One\vodka\launcher` → `pnpm install` → `pnpm tauri build`
    (outputs `launcher\src-tauri\target\release\larp-launcher.exe`; the packager renames it to `angel-port-launcher.exe`).
-2. Game + package: `G:\Games\Vodka-lard\vodka\scripts\build-release.ps1` (optional `-TargetDir <cargo target>`, `-SkipBuild`, `-LauncherExe <path>`). It sets `-C target-cpu=x86-64-v3` and compiles the replacement shaders. Output: `vodka\dist\angel-port-win64\`, `angel-port-win64.zip`, and `SHA256SUMS.txt` (overwritten).
+2. Game + package: `G:\Games\Gate-One\vodka\scripts\build-release.ps1` (optional `-TargetDir <cargo target>`, `-SkipBuild`, `-LauncherExe <path>`). It sets `-C target-cpu=x86-64-v3` and compiles the replacement shaders. Output: `vodka\dist\angel-port-win64\`, `angel-port-win64.zip`, and `SHA256SUMS.txt` (overwritten).
 3. The old install `vodka\dist\vodka-win64\` (which the user currently plays from) is **left untouched**. The new build goes beside it.
 
 ## After the first run of the new build

@@ -1,17 +1,17 @@
 <#
 Builds angel-port from the checked-out branch (meant for `pipelining`) and puts it
-in the EXPERIMENT install, G:\Games\Vodka-lard\vodka-exp. The install the
+in the EXPERIMENT install, G:\Games\Gate-One\vodka-exp. The install the
 launcher plays from (vodka\dist\vodka-win64) is never touched.
 
-    G:\Games\Vodka-lard\build-exp.ps1
+    G:\Games\Gate-One\build-exp.ps1
 
-Then test with:  G:\Games\Vodka-lard\run-cardtimes.ps1 -Exp
+Then test with:  G:\Games\Gate-One\run-cardtimes.ps1 -Exp
 #>
 $ErrorActionPreference = 'Stop'
-$repo = 'G:\Games\Vodka-lard\vodka'
-$exp = 'G:\Games\Vodka-lard\vodka-exp'
+$repo = 'G:\Games\Gate-One\vodka'
+$exp = 'G:\Games\Gate-One\vodka-exp'
 $branch = git -C $repo branch --show-current
-if ($branch -eq 'lard-0.4.12') { throw 'You are on the stable branch. Switch to the experiment branch first: git -C G:\Games\Vodka-lard\vodka switch pipelining' }
+if ($branch -eq 'lard-0.4.12') { throw 'You are on the stable branch. Switch to the experiment branch first: git -C G:\Games\Gate-One\vodka switch pipelining' }
 
 # Same compiler settings as scripts\build-release.ps1.
 $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
