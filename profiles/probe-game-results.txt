@@ -1,0 +1,6 @@
+plain        still running at 45s (good)  exit   -  game started: True   
+dx12         exited after 9s              exit -1073741819  game started: True   
+nvtx         still running at 45s (good)  exit   -  game started: True   
+cpu          still running at 45s (good)  exit   -  game started: True   
+hotkey       still running at 45s (good)  exit   -  game started: True   
+full-script  exited after 8s              exit -1073741819  game started: True   

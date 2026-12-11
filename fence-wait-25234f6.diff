@@ -1,0 +1,342 @@
+﻿diff --git a/apps/larp/src/hooks.rs b/apps/larp/src/hooks.rs
+index 00b94b0..bfcc36c 100644
+--- a/apps/larp/src/hooks.rs
++++ b/apps/larp/src/hooks.rs
+@@ -2,7 +2,126 @@
+ //! the build is `larp_game::hooks`, the detours are the loader's, and
+ //! what a hook learns goes to the graphics side.
+ 
+-use std::sync::atomic::{AtomicUsize, Ordering};
++use std::ffi::c_void;
++use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
++
++static FENCE_WAIT_ORIG: AtomicUsize = AtomicUsize::new(0);
++static DEFAULT_COMPARE: AtomicUsize = AtomicUsize::new(0);
++static FALLBACKS: AtomicU64 = AtomicU64::new(0);
++static FAST_HITS: AtomicU64 = AtomicU64::new(0);
++static SPIN_HITS: AtomicU64 = AtomicU64::new(0);
++static WAKE_HITS: AtomicU64 = AtomicU64::new(0);
++static TIMEOUT_HITS: AtomicU64 = AtomicU64::new(0);
++static TIMEOUTS: AtomicU64 = AtomicU64::new(0);
++
++/// Installs the native fence wait on the supported retail build unless disabled via LARP_OPT_FENCE_WAIT=0.
++pub fn fence_wait(blake3_hex: &str, base: usize) {
++    if !larp_hle::opt_fence_wait() {
++        return;
++    }
++    let Some(hook) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.fence_wait) else {
++        tracing::debug!("hook: fence wait is unavailable for this build");
++        return;
++    };
++    DEFAULT_COMPARE.store(base + hook.default_compare, Ordering::Relaxed);
++    let f = hook.wait;
++    // SAFETY: this build's entry and signature are known, and the title
++    // has not started yet.
++    match unsafe {
++        larp_loader::detour(
++            base + f.rva, f.entry, f.rip_relative, fence_wait_detour as *const () as usize, &FENCE_WAIT_ORIG,
++        )
++    } {
++        Ok(()) => tracing::info!("hook: installed title fence wait"),
++        Err(error) => tracing::warn!(%error, "hook: could not install title fence wait"),
++    }
++}
++
++#[repr(C)]
++struct FenceDesc {
++    context: usize,
++    compare: usize,
++}
++
++fn fence_reached(observed: u64, expected: u64) -> bool {
++    observed.wrapping_sub(expected) & 0x0080_0000_0000_0000 == 0
++}
++
++extern "system" fn fence_wait_detour(obj: *const c_void, expected: u64, desc: *const FenceDesc, mode: u8) {
++    let fallback = || {
++        FALLBACKS.fetch_add(1, Ordering::Relaxed);
++        type Original = extern "system" fn(*const c_void, u64, *const FenceDesc, u8);
++        // SAFETY: the installed detour saved the original with this ABI.
++        let original: Original = unsafe { std::mem::transmute(FENCE_WAIT_ORIG.load(Ordering::Acquire)) };
++        original(obj, expected, desc, mode);
++    };
++    if obj.is_null() || desc.is_null() {
++        return fallback();
++    }
++    // SAFETY: the title passes a live descriptor for this call.
++    let desc = unsafe { &*desc };
++    if desc.context != 0 || desc.compare != DEFAULT_COMPARE.load(Ordering::Relaxed) {
++        return fallback();
++    }
++    type Address = extern "system" fn(*const c_void) -> u64;
++    // SAFETY: the title's live fence object has an address method at slot 12.
++    let get_address: Address = unsafe {
++        let vtable = *obj.cast::<*const usize>();
++        std::mem::transmute(*vtable.add(0x60 / size_of::<usize>()))
++    };
++    let addr = get_address(obj);
++    if addr == 0 || addr & 7 != 0 {
++        return fallback();
++    }
++    // SAFETY: the fence owns this aligned qword throughout the call.
++    let value = unsafe { &*(addr as *const AtomicU64) };
++    let mut observed = value.load(Ordering::Acquire);
++    if observed == u64::MAX {
++        return fallback();
++    }
++    if fence_reached(observed, expected) {
++        FAST_HITS.fetch_add(1, Ordering::Relaxed);
++        return;
++    }
++    for _ in 0..64 {
++        std::hint::spin_loop();
++        observed = value.load(Ordering::Acquire);
++        if observed == u64::MAX {
++            return fallback();
++        }
++        if fence_reached(observed, expected) {
++            SPIN_HITS.fetch_add(1, Ordering::Relaxed);
++            return;
++        }
++    }
++    loop {
++        // SAFETY: `addr` is an aligned live fence qword and `observed` is a local u64.
++        let woken = unsafe { larp_hle::wait_on_address(addr as *const c_void, (&raw const observed).cast(), 8, 1) };
++        observed = value.load(Ordering::Acquire);
++        if observed == u64::MAX {
++            return fallback();
++        }
++        if fence_reached(observed, expected) {
++            let hit = if woken { &WAKE_HITS } else { &TIMEOUT_HITS };
++            let hits = hit.fetch_add(1, Ordering::Relaxed) + 1;
++            if hits == 1 || (hits >= 64 && hits.is_power_of_two()) || hits.is_multiple_of(4096) {
++                tracing::info!(
++                    fast_hits = FAST_HITS.load(Ordering::Relaxed),
++                    spin_hits = SPIN_HITS.load(Ordering::Relaxed),
++                    wake_hits = WAKE_HITS.load(Ordering::Relaxed),
++                    timeout_hits = TIMEOUT_HITS.load(Ordering::Relaxed),
++                    timeouts = TIMEOUTS.load(Ordering::Relaxed),
++                    fallbacks = FALLBACKS.load(Ordering::Relaxed),
++                    "hook: title fence wait counters"
++                );
++            }
++            return;
++        }
++        if !woken {
++            TIMEOUTS.fetch_add(1, Ordering::Relaxed);
++        }
++    }
++}
+ 
+ /// Patches the title's constant buffer uploads in the image at `base` to
+ /// allocate on 256 bytes of the transient pool, if it is a build we have
+@@ -2921,7 +3040,15 @@ pub fn speech(blake3_hex: &str, base: usize) {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::map_upscaler_mode;
++    use super::{fence_reached, map_upscaler_mode};
++
++    #[test]
++    fn fence_wait_uses_the_titles_wrapping_comparison() {
++        assert!(fence_reached(42, 42));
++        assert!(!fence_reached(41, 42));
++        assert!(fence_reached(1, u64::MAX - 1));
++        assert!(!fence_reached(0x0080_0000_0000_0000, 0));
++    }
+ 
+     #[test]
+     fn map_upscaler_mode_handles_series_s_fallback_and_pc_upscaler() {
+diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
+index 4f9c459..7ef2d19 100644
+--- a/apps/larp/src/run.rs
++++ b/apps/larp/src/run.rs
+@@ -229,6 +229,7 @@ pub fn run(
+     crate::subrender::recording_threads(&hash, image.base());
+     bvh_builder(&image, &hash)?;
+     crate::hooks::constant_uploads(&hash, image.base());
++    crate::hooks::fence_wait(&hash, image.base());
+     crate::hooks::audio_mix_unlock(&hash, image.base());
+     crate::hooks::spatial_audio_init(&hash, image.base());
+     crate::hooks::capacities(&hash, image.base());
+diff --git a/crates/larp-game/src/hooks.rs b/crates/larp-game/src/hooks.rs
+index 2a706e9..0e4f610 100644
+--- a/crates/larp-game/src/hooks.rs
++++ b/crates/larp-game/src/hooks.rs
+@@ -1273,6 +1273,13 @@ pub struct SpatialAudioInit {
+     pub force_stereo_rva: usize,
+ }
+ 
++/// The title's fence wait and its default comparison helper.
++#[derive(Debug, Clone, Copy)]
++pub struct FenceWait {
++    pub wait: Function,
++    pub default_compare: usize,
++}
++
+ /// The hooks of one build.
+ #[derive(Debug, Clone, Copy)]
+ pub struct Hooks {
+@@ -1301,6 +1308,7 @@ pub struct Hooks {
+     /// `WaitFrameEventX(origin)`. A record that has its token passes it,
+     /// and the item makes no device call.
+     pub post_frame_token: Option<Function>,
++    pub fence_wait: Option<FenceWait>,
+     pub global_tables: Option<GlobalTables>,
+     pub descriptor_tables: Option<DescriptorTables>,
+     pub wcheap: Option<WcHeapWrites>,
+@@ -1382,6 +1390,14 @@ pub struct Hooks {
+ 
+ const HOOKS: &[Hooks] = &[Hooks {
+     blake3: "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93",
++    fence_wait: Some(FenceWait {
++        wait: Function {
++            rva: 0x4FB_0AD0,
++            entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58],
++            rip_relative: &[],
++        },
++        default_compare: 0x10_A330,
++    }),
+     constant_alignments: &[0x4D9_F530, 0x4EE_CCD0, 0x3_78DD, 0x4_C11D, 0x248_D6ED, 0x248_D79D],
+     pieces: Some(Pieces {
+         create: Function {
+diff --git a/crates/larp-gpu/src/fence.rs b/crates/larp-gpu/src/fence.rs
+index e7e3271..f9eea78 100644
+--- a/crates/larp-gpu/src/fence.rs
++++ b/crates/larp-gpu/src/fence.rs
+@@ -3,7 +3,7 @@
+ #![allow(clippy::not_unsafe_ptr_arg_deref)]
+ 
+ use std::ffi::c_void;
+-use std::sync::{Condvar, Mutex};
++use std::sync::{Condvar, Mutex, OnceLock};
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ use crate::object::{self, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
+@@ -69,6 +69,65 @@ fn set_event(event: usize) {
+     unsafe { windows_sys::Win32::System::Threading::SetEvent(event as *mut c_void) };
+ }
+ 
++type WakeAddress = unsafe extern "system" fn(*const c_void);
++type WaitAddress = unsafe extern "system" fn(*const c_void, *const c_void, usize, u32) -> i32;
++
++struct AddressWait {
++    wake: Option<WakeAddress>,
++    wait: Option<WaitAddress>,
++}
++
++fn address_wait() -> &'static AddressWait {
++    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
++
++    static API: OnceLock<AddressWait> = OnceLock::new();
++    API.get_or_init(|| {
++        let name = windows::core::w!("api-ms-win-core-synch-l1-2-0.dll");
++        // SAFETY: NUL-terminated library and procedure names. A loaded
++        // API set remains available for the life of the process.
++        unsafe {
++            let mut module = GetModuleHandleW(name.as_ptr());
++            if module.is_null() {
++                module = LoadLibraryW(name.as_ptr());
++            }
++            if module.is_null() {
++                return AddressWait { wake: None, wait: None };
++            }
++            type Procedure = unsafe extern "system" fn() -> isize;
++            AddressWait {
++                wake: GetProcAddress(module, c"WakeByAddressAll".as_ptr().cast())
++                    .map(|proc| std::mem::transmute::<Procedure, WakeAddress>(proc)),
++                wait: GetProcAddress(module, c"WaitOnAddress".as_ptr().cast())
++                    .map(|proc| std::mem::transmute::<Procedure, WaitAddress>(proc)),
++            }
++        }
++    })
++}
++
++pub(crate) fn wake_address(addr: *const c_void) {
++    if let Some(wake) = address_wait().wake {
++        // SAFETY: the live address is a key for waking blocked threads.
++        unsafe { wake(addr) };
++    }
++}
++
++/// Wait for a value change, or the timeout if address waits are unavailable.
++///
++/// # Safety
++///
++/// `addr` and `cmp` must be valid, readable, and properly aligned for `size`
++/// bytes for the full duration of the call, and `size` must be one of the
++/// widths accepted by `WaitOnAddress` (1, 2, 4, or 8 bytes).
++pub unsafe fn wait_on_address(addr: *const c_void, cmp: *const c_void, size: usize, timeout_ms: u32) -> bool {
++    if let Some(wait) = address_wait().wait {
++        // SAFETY: the caller passes live equally sized values.
++        unsafe { wait(addr, cmp, size, timeout_ms) != 0 }
++    } else {
++        std::thread::sleep(std::time::Duration::from_millis(u64::from(timeout_ms)));
++        false
++    }
++}
++
+ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
+     object::answer(
+         FENCE,
+@@ -167,6 +226,7 @@ pub(crate) fn set(this: This, value: u64) {
+     let fence = fence(this);
+     let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+     fence.value.store(value, Ordering::Release);
++    wake_address((&raw const fence.value).cast());
+     crate::framewaits::reached(this as usize, value);
+     waiters.retain(|&(wanted, event)| {
+         let reached = wanted <= value;
+diff --git a/crates/larp-gpu/src/lib.rs b/crates/larp-gpu/src/lib.rs
+index 3ddd490..d01d590 100644
+--- a/crates/larp-gpu/src/lib.rs
++++ b/crates/larp-gpu/src/lib.rs
+@@ -76,6 +76,7 @@ pub mod descriptor;
+ pub mod device;
+ mod draw;
+ mod perf_flags;
++pub use perf_flags::opt_fence_wait;
+ pub mod dxgi;
+ pub mod fence;
+ pub mod frame;
+diff --git a/crates/larp-gpu/src/perf_flags.rs b/crates/larp-gpu/src/perf_flags.rs
+index 9598fd2..ec21a0d 100644
+--- a/crates/larp-gpu/src/perf_flags.rs
++++ b/crates/larp-gpu/src/perf_flags.rs
+@@ -57,6 +57,12 @@ pub(crate) fn opt_release_held() -> bool {
+     )
+ }
+ 
++/// Whether to install the title's native fence wait detour on supported builds.
++pub fn opt_fence_wait() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    env_bool(&ON, "LARP_OPT_FENCE_WAIT", "title fence wait")
++}
++
+ #[inline]
+ pub(crate) fn opt_skip_untouched_lists() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+diff --git a/crates/larp-hle/src/lib.rs b/crates/larp-hle/src/lib.rs
+index 205d9c7..b8c256e 100644
+--- a/crates/larp-hle/src/lib.rs
++++ b/crates/larp-hle/src/lib.rs
+@@ -57,6 +57,7 @@ pub use larp_gpu::console;
+ pub use larp_gpu::copyback;
+ pub use larp_gpu::descriptor::translate_as_host;
+ pub use larp_gpu::reflex;
++pub use larp_gpu::{fence::wait_on_address, opt_fence_wait};
+ pub use modules::xmem::alias_pool_pages;
+ pub use larp_gpu::title_wc_heap;
+ pub use larp_gpu::wcdemand;
+diff --git a/docs/environment-variables.md b/docs/environment-variables.md
+index 990e14f..8f05e59 100644
+--- a/docs/environment-variables.md
++++ b/docs/environment-variables.md
+@@ -169,6 +169,7 @@ The bundled `series-s.cmd` / `series-x.cmd` launchers clear inherited `LARP_*` v
+ | `LARP_OPT_VIEW_MIRROR` | `0`/`off` to disable (takes effect on restart) | on | Skips redundant `null_for` D3D12 calls via per-slot `null_kind`, shadows `strides` to avoid no-op WC GPU memory flushes, and uses a lock-free `is_buffer` bitset in `HostHeap::note_buffer` (on top of the striped `HostHeap::made`). |
+ | `LARP_OPT_LIST_REUSE` | `0`/`off` to disable (takes effect on restart) | on | Skips redundant `HostList::clear()` in `HostList::reset()` on already-released lists, guards empty `own_back()`, and batches `SPARE_STATES`/`IDLE` locks in `list::recycle()`. |
+ | `LARP_OPT_RELEASE_HELD` | `0`/`off` to disable (takes effect on restart) | on | Skips contending on `RELEASING` during speculative `queue::release_held` calls (`try_lock` + `RECHECK` handoff), and drops completed release-only COM uploads/shadows on a bounded low-priority `larp-reaper` thread. |
++| `LARP_OPT_FENCE_WAIT` | `0`/`off` to disable (takes effect on restart) | on | Detours the title's busy-wait fence wait (`+0x4FB0AD0`, build 1.0.2.1 BLAKE3 `b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93`) to a 64-iteration spin followed by `WaitOnAddress` (1 ms timeout), woken by `WakeByAddressAll` in `fence::set`. Falls back to the original wait on null `obj`/`desc`, non-zero descriptor `context`, custom comparator, null or unaligned fence address, or `u64::MAX`; skipped on other builds. |
+ | `LARP_RESIDENCY_PRIORITY` | `0`, `off`, `false`, `no` to disable (takes effect on restart) | on | Sets tiered WDDM residency priorities (`ID3D12Device1::SetResidencyPriority`): `HIGH` for committed render targets, depth-stencil buffers, frame-generation/sharpening surfaces, and card buffer heaps; elevated (`NORMAL`–`HIGH` midpoint) for committed UAV textures, shader-writable card buffers, and CPU-visible VRAM (`GPU_UPLOAD` / NVAPI CVV); untouched `NORMAL` for read-only streamed textures; `LOW` for system-memory upload/read-back/shared heaps so WDDM evicts cold textures and staging memory before hot frame targets on 6–12 GiB GPUs. |
+ | `LARP_AUDIO_LOCK` | `1` to enable, `0`/`off` to disable | off | Locks APU heap pages (XMA input and rings) in the process's working set, up to 1 GiB, so a long session that has paged most of larp's committed memory out does not make a burst of new voices wait on those pages and miss the mixer's deadline. |
+ | `LARP_DXC_JOBS` | `<1..16>` | `min(cores, 4)` | Build-time worker cap for parallel `dxc` replacement shader compilation in `apps/larp/build.rs`. Every source goes through the pool, largest first; each `dxc` peaks near 260 MB, so the default stays near 1 GB. |

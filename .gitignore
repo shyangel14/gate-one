@@ -1,0 +1,35 @@
+# Gate One tracks only its own work. Upstream clones, builds and run output stay local.
+
+# Upstream clones (their own git repos)
+/vodka/
+/vodka-*/
+/larpcity/
+
+# Built release installs (exe, dll, model files)
+/lard-*/
+
+# Game / driver caches
+/SHADER CACHE/
+
+# Rust build output
+target/
+
+# Logs and raw profiler output (they include local user paths)
+*.log
+*.nsys-rep
+*.qdrep
+*.sqlite
+*.err
+*.out
+
+# Binaries
+*.exe
+*.dll
+*.pdb
+
+# OS / editor noise
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

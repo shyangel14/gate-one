@@ -1,0 +1,287 @@
+﻿diff --git a/crates/larp-gpu/src/heapfeed.rs b/crates/larp-gpu/src/heapfeed.rs
+index 9236179..2fc0629 100644
+--- a/crates/larp-gpu/src/heapfeed.rs
++++ b/crates/larp-gpu/src/heapfeed.rs
+@@ -523,24 +523,81 @@ struct Feed {
+     follow: Follow,
+ }
+ 
+-static FEED: Mutex<Feed> = Mutex::new(Feed {
+-    heap: None,
+-    queued: Vec::new(),
+-    pending_small: Vec::new(),
+-    pending_min_at: u64::MAX,
+-    pending_max_end: 0,
+-    coalesced_blocks: Vec::new(),
+-    scratch: Vec::new(),
+-    block_buf: Vec::new(),
+-    staging: Staging::new("upload memory of the fed graphics heap", uploads_made),
+-    cards_own: Vec::new(),
+-    #[cfg(feature = "diagnostics")]
+-    regions: Vec::new(),
+-    #[cfg(feature = "diagnostics")]
+-    model: None,
+-    #[cfg(feature = "diagnostics")]
+-    follow: Follow::new(),
+-});
++impl Feed {
++    const fn new() -> Self {
++        Feed {
++            heap: None,
++            queued: Vec::new(),
++            pending_small: Vec::new(),
++            pending_min_at: u64::MAX,
++            pending_max_end: 0,
++            coalesced_blocks: Vec::new(),
++            scratch: Vec::new(),
++            block_buf: Vec::new(),
++            staging: Staging::new("upload memory of the fed graphics heap", uploads_made),
++            cards_own: Vec::new(),
++            #[cfg(feature = "diagnostics")]
++            regions: Vec::new(),
++            #[cfg(feature = "diagnostics")]
++            model: None,
++            #[cfg(feature = "diagnostics")]
++            follow: Follow::new(),
++        }
++    }
++}
++
++/// The most feeds the heap is split over ([`shards`]).
++const MAX_SHARDS: usize = 16;
++
++/// The feeds. Shard 0 is the feed of an unsplit heap, and holds the first
++/// fill ([`fill`]); with `LARP_HEAP_SHARDS` above 1, the heap's bytes are
++/// split over the first [`shards`] of them by [`granule`]-sized pieces of
++/// the heap ([`shard_of`]). A byte always falls in the same feed, so its
++/// copies are still queued in the order its bytes were taken, under that
++/// feed's lock; announcements of different pieces no longer wait for each
++/// other. A send takes the feeds in order, shard 0 (the first fill) first.
++static FEEDS: [Mutex<Feed>; MAX_SHARDS] = [const { Mutex::new(Feed::new()) }; MAX_SHARDS];
++
++/// `LARP_HEAP_SHARDS`: how many feeds the heap is split over, a power of
++/// two up to [`MAX_SHARDS`] (default 1: one feed, one lock, as before).
++/// Always 1 with the check (`LARP_HEAP_CHECK`), whose model is one feed's.
++fn shards() -> usize {
++    static N: OnceLock<usize> = OnceLock::new();
++    *N.get_or_init(|| {
++        #[cfg(feature = "diagnostics")]
++        if check_on() {
++            return 1;
++        }
++        let asked = std::env::var("LARP_HEAP_SHARDS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1);
++        let n = asked.clamp(1, MAX_SHARDS);
++        let n = if n.is_power_of_two() { n } else { n.next_power_of_two() >> 1 };
++        if n > 1 {
++            tracing::info!(
++                "the fed graphics heap: split over {n} feeds by {} KiB pieces (LARP_HEAP_SHARDS)",
++                granule() >> 10
++            );
++        }
++        n
++    })
++}
++
++/// `LARP_HEAP_SHARD_KB`: the size of the heap's pieces that go to one feed
++/// (a power of two from 4 KiB to 4 MiB, default 64 KiB).
++fn granule() -> usize {
++    static G: OnceLock<usize> = OnceLock::new();
++    *G.get_or_init(|| {
++        let kb = std::env::var("LARP_HEAP_SHARD_KB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(64);
++        let kb = kb.clamp(4, 4096);
++        let kb = if kb.is_power_of_two() { kb } else { kb.next_power_of_two() >> 1 };
++        kb << 10
++    })
++}
++
++/// The feed of the heap's byte at title address `at`, the heap starting at
++/// `start` (with more than one feed).
++fn shard_of(start: usize, at: usize) -> usize {
++    ((at - start) / granule()) & (shards() - 1)
++}
+ 
+ /// The transient pool's title range `[from, to)` ([`transient_pool`]).
+ static TRANSIENT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+@@ -560,17 +617,24 @@ pub(crate) fn check_on() -> bool {
+     *ON.get_or_init(|| std::env::var_os("LARP_HEAP_CHECK").is_some_and(|v| v == "1"))
+ }
+ 
++/// Shard 0, the feed of an unsplit heap (and the check's).
+ fn feed() -> std::sync::MutexGuard<'static, Feed> {
+-    FEED.lock().unwrap_or_else(|e| e.into_inner())
++    lock_feed(0)
++}
++
++fn lock_feed(shard: usize) -> std::sync::MutexGuard<'static, Feed> {
++    FEEDS[shard].lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
+ pub(crate) fn trim_uploads(finished: u64, now: u64) {
+-    let released = match FEED.try_lock() {
+-        Ok(mut feed) => feed.staging.trim(finished, now),
+-        Err(_) => return,
+-    };
+-    if !released.is_empty() {
+-        tracing::debug!(arenas = released.len(), "fed graphics heap: released idle upload arenas");
++    for shard in &FEEDS[..shards()] {
++        let released = match shard.try_lock() {
++            Ok(mut feed) => feed.staging.trim(finished, now),
++            Err(_) => continue,
++        };
++        if !released.is_empty() {
++            tracing::debug!(arenas = released.len(), "fed graphics heap: released idle upload arenas");
++        }
+     }
+ }
+ 
+@@ -939,6 +1003,11 @@ pub(crate) fn fill(shadow: &Arc<Shadow>) -> bool {
+             );
+         }
+         feed.heap = Some(Heap { start, end, shadow: shadow.clone() });
++        // The other feeds know the heap before its range is published; the
++        // first fill is shard 0's, sent first ([`send`]).
++        for shard in 1..shards() {
++            lock_feed(shard).heap = Some(Heap { start, end, shadow: shadow.clone() });
++        }
+         // (Before the range: a caller that finds the range finds the copy.)
+         let _ = FED.set(shadow.clone());
+         RANGE[0].store(start as u64, Ordering::Release);
+@@ -1118,14 +1187,34 @@ pub fn written(address: usize, len: usize, event: Event) {
+     if stop != 0 && (address >= stop || end <= start) {
+         return;
+     }
++    // Whether this announcement is counted among those refused in part.
++    let mut refused = false;
++    let n = shards();
++    if n == 1 || stop == 0 {
++        // One feed, or the heap not yet made (shard 0 holds its first fill).
++        written_in(0, address, end, len, event, &mut refused);
++        return;
++    }
++    // Split: each piece of the heap to its own feed, in order.
++    let (from, to) = (address.max(start), end.min(stop));
++    let g = granule();
++    let mut at = from;
++    while at < to {
++        let piece_end = (start + ((at - start) / g + 1) * g).min(to);
++        written_in(shard_of(start, at), at, piece_end, piece_end - at, event, &mut refused);
++        at = piece_end;
++    }
++}
++
++/// [`written`] of `[address, end)` (`len` bytes counted if dropped) into
++/// feed `shard`.
++fn written_in(shard: usize, address: usize, end: usize, len: usize, event: Event, refused: &mut bool) {
+     // Where the bytes not yet queued begin, and upload memory made for the
+     // range there.
+     let mut at = address;
+     let mut made: Option<Made> = None;
+-    // Whether this announcement is counted among those refused in part.
+-    let mut refused = false;
+     loop {
+-        let mut feed = feed();
++        let mut feed = lock_feed(shard);
+         let held = std::time::Instant::now();
+         let Some(heap) = &feed.heap else {
+             drop(feed);
+@@ -1161,9 +1250,9 @@ pub fn written(address: usize, len: usize, event: Event) {
+             // The card's own bytes passed over in this section.
+             let passed = wanted.as_ref().map_or(to, |w| w.1) - from;
+             if kept < passed {
+-                if !refused {
++                if !*refused {
+                     count(REFUSED, 1);
+-                    refused = true;
++                    *refused = true;
+                 }
+                 count(REFUSED + 1, (passed - kept) as u64);
+             }
+@@ -1210,6 +1299,9 @@ pub fn cards_own(ranges: &[(usize, usize)]) {
+             _ => joined.push((a, b)),
+         }
+     }
++    for shard in 1..shards() {
++        lock_feed(shard).cards_own = joined.clone();
++    }
+     feed().cards_own = joined;
+ }
+ 
+@@ -2251,35 +2343,52 @@ pub(crate) fn send(number: u64, send: impl FnOnce(&[CopyUp<&ID3D12Resource>])) {
+         static SPARE: std::cell::RefCell<Vec<Queued>> = const { std::cell::RefCell::new(Vec::new()) };
+     }
+     let mut queued = SPARE.take();
+-    let mut made = None;
+-    let (mut guard, held) = loop {
+-        let mut guard = feed();
+-        let held = std::time::Instant::now();
+-        let Err(want) = guard.flush_pending(&mut made) else {
+-            break (guard, held);
++    let n = shards();
++    if n > 1 {
++        // Cleared before the feeds are taken: what is queued after a feed is
++        // passed sets it again.
++        QUEUED.store(false, Ordering::SeqCst);
++    }
++    let mut buffer = None;
++    let mut left = false;
++    for shard in 0..n {
++        let mut made = None;
++        let (mut guard, held) = loop {
++            let mut guard = lock_feed(shard);
++            let held = std::time::Instant::now();
++            let Err(want) = guard.flush_pending(&mut made) else {
++                break (guard, held);
++            };
++            drop(guard);
++            count(HELD_US, held.elapsed().as_micros() as u64);
++            drop(made.take());
++            match want.make() {
++                Some(upload) => made = Some(upload),
++                None => {
++                    no_upload_memory();
++                    // Leave the unflushed writes buffered for the next drain.
++                    let guard = lock_feed(shard);
++                    break (guard, std::time::Instant::now());
++                }
++            }
+         };
++        left |= !guard.pending_small.is_empty();
++        if n == 1 {
++            QUEUED.store(left, Ordering::Release);
++        }
++        let first = queued.len();
++        queued.append(&mut guard.queued);
++        take_queued_pieces(&queued[first..], |q| (q.arena, q.pieces), |arena| guard.staging.taken(arena, number));
++        if buffer.is_none() && queued.len() > first {
++            buffer = Some(guard.heap.as_ref().expect("queued copies have a fed heap").shadow.buffer.clone());
++        }
+         drop(guard);
+         count(HELD_US, held.elapsed().as_micros() as u64);
+-        drop(made.take());
+-        match want.make() {
+-            Some(upload) => made = Some(upload),
+-            None => {
+-                no_upload_memory();
+-                // Leave the unflushed writes buffered for the next drain.
+-                let guard = feed();
+-                break (guard, std::time::Instant::now());
+-            }
+-        }
+-    };
+-    QUEUED.store(!guard.pending_small.is_empty(), Ordering::Release);
+-    std::mem::swap(&mut queued, &mut guard.queued);
+-    take_queued_pieces(&queued, |q| (q.arena, q.pieces), |arena| guard.staging.taken(arena, number));
+-    let buffer = (!queued.is_empty()).then(|| {
+-        guard.heap.as_ref().expect("queued copies have a fed heap").shadow.buffer.clone()
+-    });
+-    drop(guard);
+-    count(HELD_US, held.elapsed().as_micros() as u64);
+-    drop(made);
++        drop(made);
++    }
++    if n > 1 && left {
++        QUEUED.store(true, Ordering::Release);
++    }
+     let Some(buffer) = buffer else {
+         SPARE.set(queued);
+         return;

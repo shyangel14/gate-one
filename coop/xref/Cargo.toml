@@ -1,0 +1,15 @@
+[package]
+name = "xref"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not part of the VODKA workspace.
+[workspace]
+
+[dependencies]
+iced-x86 = "1.22"
+object = { version = "0.41", default-features = false, features = ["read_core", "pe", "std"] }
+
+[profile.release]
+debug = false

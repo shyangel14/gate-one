@@ -1,0 +1,7 @@
+dx12         exit    0  report: True   
+nvtx         exit    0  report: True   
+hotkey       exit    0  report: False  
+cpu-both     exit    0  report: True   
+cpu+dx12     exit    0  report: True   
+full-script  exit    0  report: False  
+cpu+hotkey   exit    0  report: False  

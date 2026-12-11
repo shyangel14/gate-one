@@ -1,0 +1,109 @@
+From c1a737f739f091336dcd613c4940a27e3d459c2c Mon Sep 17 00:00:00 2001
+From: local <local@example.com>
+Date: Wed, 9 Dec 2026 13:12:52 -0500
+Subject: [PATCH 3/4] DualSense output: also write while SDL drives the pad
+
+SDL owns the pad on this setup, so the writer was idle: triggers and light
+bar never went out. Write anyway; motor levels mirror what SDL is asked for.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0129qvbaVLQVB8BXqXdMM8wj
+---
+ crates/larp-hle/src/modules/gameinput.rs      |  1 -
+ .../larp-hle/src/modules/gameinput/psout.rs   | 26 +++++++++----------
+ 2 files changed, 12 insertions(+), 15 deletions(-)
+
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index 69da39b..da53335 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -736,7 +736,6 @@ impl Hub {
+         // Native Windows HID PlayStation fallback (USB + Bluetooth, zero SDL3 required):
+         // if SDL3 didn't already open a PlayStation pad, merge native HID DualSense/DS4 input.
+         let sdl_has_ps = ps_slots.iter().any(|&p| p);
+-        psout::set_sdl_owns(sdl_has_ps);
+         let hid_ps_pad = if sdl_has_ps { None } else { playstation::pad() };
+         let any_ps_pressed = pads
+             .iter()
+diff --git a/crates/larp-hle/src/modules/gameinput/psout.rs b/crates/larp-hle/src/modules/gameinput/psout.rs
+index 829df61..3705a41 100644
+--- a/crates/larp-hle/src/modules/gameinput/psout.rs
++++ b/crates/larp-hle/src/modules/gameinput/psout.rs
+@@ -61,14 +61,13 @@ struct Out {
+     sent_triggers: Triggers,
+     sent_lightbar: Option<[u8; 3]>,
+     failed: bool,
++    reported: bool,
+ }
+ 
+ static OUTS: Mutex<Vec<Out>> = Mutex::new(Vec::new());
+ /// The motor levels the title asked for last: the left (heavy) motor's << 16,
+ /// the right (light) one's.
+ static MOTORS: AtomicU32 = AtomicU32::new(0);
+-/// SDL reads and drives the pads: not ours to write to.
+-static SDL_OWNS: AtomicBool = AtomicBool::new(false);
+ /// The process is ending: motors off, triggers released.
+ static RELEASING: AtomicBool = AtomicBool::new(false);
+ /// The latest trigger effects the title built (a zero mode: none).
+@@ -128,12 +127,6 @@ pub(super) fn set_rumble(low: u16, high: u16) {
+     MOTORS.store((u32::from(low) << 16) | u32::from(high), Ordering::Relaxed);
+ }
+ 
+-/// Says whether SDL reads the pads: then it drives their motors, and we send
+-/// nothing.
+-pub(super) fn set_sdl_owns(owns: bool) {
+-    SDL_OWNS.store(owns, Ordering::Relaxed);
+-}
+-
+ /// A pad was opened for reading: opens it for writing too. `length` is the
+ /// longest output report it declares (0: it takes none, and gets nothing).
+ pub(super) fn register(path: &[u16], kind: SonyKind, bluetooth: bool, length: usize) {
+@@ -175,6 +168,7 @@ pub(super) fn register(path: &[u16], kind: SonyKind, bluetooth: bool, length: us
+         sent_triggers,
+         sent_lightbar: None,
+         failed: false,
++        reported: false,
+     });
+     tracing::info!(?kind, bluetooth, length, "PlayStation output: rumble, triggers and light bar ready");
+     WRITER.call_once(|| {
+@@ -205,9 +199,9 @@ fn write(handle: HANDLE, data: &[u8]) -> bool {
+ 
+ /// Sends each pad a report when what it should show changed.
+ fn tick() {
+-    if SDL_OWNS.load(Ordering::Relaxed) {
+-        return;
+-    }
++    // SDL may be reading the pad and driving its motors too: the motor levels
++    // sent here are the ones it was asked for, and its own reports leave the
++    // triggers and the light bar alone.
+     let motors = if RELEASING.load(Ordering::Acquire) { 0 } else { MOTORS.load(Ordering::Relaxed) };
+     let effects = triggers();
+     let bar = lightbar();
+@@ -231,9 +225,13 @@ fn tick() {
+             outgoing,
+             bar,
+         );
+-        if !write(out.handle as HANDLE, &data) && !out.failed {
++        let sent = write(out.handle as HANDLE, &data);
++        if !sent && !out.failed {
+             out.failed = true;
+-            tracing::info!(kind = ?out.kind, bluetooth = out.bluetooth, "a PlayStation pad output report did not go out");
++            tracing::info!(kind = ?out.kind, bluetooth = out.bluetooth, bytes = data.len(), "PlayStation output: a report did not go out");
++        } else if sent && !out.reported {
++            out.reported = true;
++            tracing::info!(kind = ?out.kind, bluetooth = out.bluetooth, bytes = data.len(), "PlayStation output: first report sent");
+         }
+     }
+ }
+@@ -242,7 +240,7 @@ fn tick() {
+ /// light bar put back if the title had changed it. Safe to call from any
+ /// exit path, and more than once.
+ pub(super) fn shutdown() {
+-    if RELEASING.swap(true, Ordering::AcqRel) || SDL_OWNS.load(Ordering::Relaxed) {
++    if RELEASING.swap(true, Ordering::AcqRel) {
+         return;
+     }
+     // The writer may be inside a write: wait a little for it, not for ever.
+-- 
+2.43.0
+
