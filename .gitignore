@@ -34,3 +34,6 @@ desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Port worktrees of the vodka clone (their own git checkouts)
+/port-*/
